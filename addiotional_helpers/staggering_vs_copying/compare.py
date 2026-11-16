@@ -62,13 +62,19 @@ def settle(a, r, payouts):
             a["days"] = set()
 
 
-def routed(tape, name, k, start, end, replace, payouts):
-    """R = 1: each signal goes to the free seat with the most headroom."""
+def routed(tape, name, k, start, end, replace, payouts, adds=(), seats_per_copy=None):
+    """Each signal goes to the free seats with the most headroom.
+
+    R = 1 copy per signal by default. With seats_per_copy, R = live seats // seats_per_copy
+    (at least 1), so a book that grows through `adds` (dates on which one more seat joins)
+    carries more copies, the way extra groups of three would.
+    """
     tape = tape[(tape.Entry_time >= start) & (tape.Exit_time < end)]
     seats = [fresh(start, name) for _ in range(k)]
     for i, s in enumerate(seats):
         s["sid"] = i
     nxt, done, missed = k, [], 0
+    pending = sorted(adds)
 
     def close_due(t):
         nonlocal nxt
@@ -85,17 +91,24 @@ def routed(tape, name, k, start, end, replace, payouts):
                     nxt += 1
                     seats.append(n)
 
+    requested = 0
     for row in tape.itertuples(index=False):
+        while pending and pending[0] <= row.Entry_time:
+            n = fresh(pending.pop(0), name)
+            n["sid"] = nxt
+            nxt += 1
+            seats.append(n)
         close_due(row.Entry_time)
+        copies = 1 if seats_per_copy is None else max(1, len(seats) // seats_per_copy)
+        requested += copies
         free = [s for s in seats if s["row"] is None]
-        if not free:
-            missed += 1
-            continue
         free.sort(key=lambda s: (-(s["eq"] - s["floor"]), s["assigned"], s["sid"]))
-        free[0]["row"] = row
-        free[0]["assigned"] += 1
+        for s in free[:copies]:
+            s["row"] = row
+            s["assigned"] += 1
+        missed += copies - min(copies, len(free))
     close_due(end)
-    return done + seats, missed, len(tape)
+    return done + seats, missed, requested
 
 
 def chain(stream, t0, name, end, replace, payouts):
@@ -122,13 +135,41 @@ def monthly_plan(start, end, mix):
     return plan
 
 
+def requestable(a):
+    """What the simplified payout rule would let a live account ask for right now."""
+    if not a["alive"] or a["eq"] < SAFETY:
+        return 0.0
+    return 500.0 * int((a["eq"] - (SAFETY - 500.0)) // 500.0)
+
+
 def row(label, accounts, extra=""):
     live = [a for a in accounts if a["alive"]]
     paid = sum(a["paid"] for a in accounts)
     fees = RULE.cost * len(accounts)
-    print(f"{label:42} bought {len(accounts):3}  blown {len(accounts) - len(live):3}  "
+    equity = sum(a["eq"] for a in live)
+    print(f"{label:46} bought {len(accounts):3}  blown {len(accounts) - len(live):3}  live {len(live):2}  "
           f"payouts {paid:>7,.0f}  fees {fees:>7,.0f}  cash {paid - fees:>8,.0f}  "
-          f"paper in live {sum(a['eq'] for a in live):>8,.0f}  {extra}")
+          f"equity in live {equity:>8,.0f}  requestable {sum(map(requestable, live)):>7,.0f}  {extra}")
+    return equity
+
+
+def scenarios(tape, single, start, end, replace, payouts):
+    """Yield (label, accounts, note) for every approach."""
+    months = list(pd.date_range(start + pd.DateOffset(months=1), end, freq=pd.DateOffset(months=1), inclusive="left"))
+    a, miss, n = routed(tape["RR"], "RR", 6, start, end, replace, payouts)
+    yield "Staggering, one RTL book of 6", a, f"missed {miss}/{n}"
+    a1, m1, n1 = routed(tape["RR"], "RR", 3, start, end, replace, payouts)
+    a2, m2, n2 = routed(tape["GG"], "GG", 3, start, end, replace, payouts)
+    yield "Staggering, RTL 3 + GG 3", a1 + a2, f"missed RTL {m1}/{n1}, GG {m2}/{n2}"
+    a1, m1, n1 = routed(tape["RR"], "RR", 3, start, end, replace, payouts, months[0::2], 3)
+    a2, m2, n2 = routed(tape["GG"], "GG", 3, start, end, replace, payouts, months[1::2], 3)
+    yield "Staggering, RTL 3 + GG 3, + 1 seat a month", a1 + a2, f"missed RTL {m1}/{n1}, GG {m2}/{n2}"
+    for label, mix in (("Copying, 6 + 1 a month, RTL/GG alternating", ["RR", "GG"]),
+                       ("Copying, 6 + 1 a month, all RTL", ["RR"])):
+        yield label, [a for t0, name in monthly_plan(start, end, mix)
+                      for a in chain(single[name], t0, name, end, replace, payouts)], ""
+    yield ("Copying, 6 only, RTL/GG alternating",
+           [a for name in ["RR", "GG"] * 3 for a in chain(single[name], start, name, end, replace, payouts)], "")
 
 
 def main():
@@ -137,6 +178,8 @@ def main():
     ap.add_argument("--end", default=str(LAST.date()))
     ap.add_argument("--no-replace", action="store_true")
     ap.add_argument("--no-payouts", action="store_true")
+    ap.add_argument("--timeline", action="store_true",
+                    help="also print equity in live accounts at each month start")
     args = ap.parse_args()
     end, replace, payouts = pd.Timestamp(args.end), not args.no_replace, not args.no_payouts
     tape = {n: load("tape", n) for n in ("RR", "GG")}
@@ -153,18 +196,20 @@ def main():
     for start in map(pd.Timestamp, args.start):
         print(f"\nStart {start:%Y-%m-%d}, end {end:%Y-%m-%d}; blown accounts "
               f"{'replaced at once' if replace else 'not replaced'}; payouts {'on' if payouts else 'off'}")
-        a, miss, n = routed(tape["RR"], "RR", 6, start, end, replace, payouts)
-        row("Staggering, one RTL book of 6", a, f"missed {miss}/{n}")
-        a1, m1, n1 = routed(tape["RR"], "RR", 3, start, end, replace, payouts)
-        a2, m2, n2 = routed(tape["GG"], "GG", 3, start, end, replace, payouts)
-        row("Staggering, RTL 3 + GG 3", a1 + a2, f"missed RTL {m1}/{n1}, GG {m2}/{n2}")
-        for label, mix in (("Copying, 6 + 1 a month, RTL/GG alternating", ["RR", "GG"]),
-                           ("Copying, 6 + 1 a month, all RTL", ["RR"])):
-            accounts = [a for t0, name in monthly_plan(start, end, mix)
-                        for a in chain(single[name], t0, name, end, replace, payouts)]
-            row(label, accounts)
-        row("Copying, 6 only, RTL/GG alternating",
-            [a for name in ["RR", "GG"] * 3 for a in chain(single[name], start, name, end, replace, payouts)])
+        for label, accounts, note in scenarios(tape, single, start, end, replace, payouts):
+            row(label, accounts, note)
+        if args.timeline:
+            cuts = list(pd.date_range(start + pd.DateOffset(months=1), end, freq="MS")) + [end]
+            cuts = sorted(set(c for c in cuts if c <= end))
+            print("\n  Equity in live accounts / accounts bought so far, at each date:")
+            table = {}
+            for cut in cuts:
+                for label, accounts, _ in scenarios(tape, single, start, cut, replace, payouts):
+                    live = [a for a in accounts if a["alive"]]
+                    table.setdefault(label, []).append(f"{sum(a['eq'] for a in live):>7,.0f}/{len(accounts):<3}")
+            print(f"  {'':46}" + "".join(f"{c:%d %b}".rjust(12) for c in cuts))
+            for label, cells in table.items():
+                print(f"  {label:46}" + "".join(c.rjust(12) for c in cells))
 
 
 if __name__ == "__main__":

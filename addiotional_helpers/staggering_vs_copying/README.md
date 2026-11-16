@@ -22,6 +22,8 @@ Everything else runs with this project's venv:
 & ..\..\venv\Scripts\python.exe check_tape.py      # simulator against the MT5 exports
 & ..\..\venv\Scripts\python.exe compare.py         # starts 2026-01-01, 2026-06-01, 2026-06-26
 & ..\..\venv\Scripts\python.exe compare.py --start 2026-01-01 --no-replace
+& ..\..\venv\Scripts\python.exe compare.py --start 2026-01-01 --no-payouts --timeline   # final equity, month by month
+& ..\..\venv\Scripts\python.exe plot_equity.py     # equity curves per account and per book, to results\...\charts
 & ..\..\venv\Scripts\python.exe compare_caps.py    # caps on risk per trade
 & ..\..\venv\Scripts\python.exe dormancy.py        # two +$50 winners a month, routed vs copying
 ```
@@ -34,6 +36,9 @@ Everything else runs with this project's venv:
 | `single_<RR\|GG>.csv` | One account, all windows, one position at a time, from 2025-12-01. What a copying account trades. |
 | `tape_<RR\|GG>_<cap>.csv` | Per entry hour with a cap on the signal candle's risk, from 2026-05-01. |
 | `single_<RR\|GG>_<cap>.csv` | One account with the same cap, from 2020-01-01. |
+| `charts/equity_<start>_<approach>.png` | Each account's profit above its start, and all live accounts together. |
+| `charts/equity_<start>_all_approaches.png` | Profit in live accounts for every approach on one axis. |
+| `charts/equity_<start>_control_one_contract.png` | Control: cumulative profit of one MNQ with no account limits. Solid is one position at a time (a copying account's trades); dashed is one copy of every signal (a routed book's trades at R = 1). |
 
 Columns match the MT5 exports: MAE, MFE and PNL in dollars per MNQ before the $1.05
 commission; `Candle_range` in points. Times are the research clock (Chicago + 8 h).
@@ -52,4 +57,8 @@ commission; `Candle_range` in points. Times are the research clock (Chicago + 8 
   `PA_milky_simplified` models the full rulebook.
 - **"Replaced at once" is not an operating plan.** From January it buys about 200 accounts
   in ten months for the copying book. `--no-replace` gives the other extreme.
+- **Equity in live accounts is not cash.** With `--no-payouts` the result is profit sitting
+  in accounts. It can halve within a month, and the real payout caps release it slowly.
+- **"+ 1 seat a month" for staggering** adds seats to the RTL and GG books in turn and sets
+  copies per signal to live seats // 3, as extra groups of three would.
 - **Risk cap = EA filter.** A capped signal cancels the pending order and places none.
