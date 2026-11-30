@@ -125,9 +125,9 @@ BOOKS = {
         "router": "GG",
         "source": "statement",
         "seats": {
-            "PA-PROP-XXXXXX-24": {"instance": 1, "start": "25000", "dd": "1500", "kind": "intraday"},
-            "PA-PROP-XXXXXX-26": {"instance": 2, "start": "25000", "dd": "1500", "kind": "intraday"},
-            "PA-PROP-XXXXXX-10": {"instance": 3, "start": "25000", "dd": "1500", "kind": "intraday"},
+            "PA-PROP-XXXXXX-27": {"instance": 1, "start": "25000", "dd": "1500", "kind": "intraday"},
+            "PA-PROP-XXXXXX-28": {"instance": 2, "start": "25000", "dd": "1500", "kind": "intraday"},
+            "PA-PROP-XXXXXX-29": {"instance": 3, "start": "25000", "dd": "1500", "kind": "intraday"},
         },
     },
 
