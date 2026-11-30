@@ -8,6 +8,7 @@ from addiotional_helpers.signal_router import (
     Period,
     RouteCfg,
     capacity_measure,
+    choose_seats,
     simulate_route,
 )
 
@@ -47,6 +48,32 @@ class CapacityTests(unittest.TestCase):
         self.assertFalse(short["mechanical_full_capacity"])
 
 
+class RatioRoutingTests(unittest.TestCase):
+    @staticmethod
+    def seat(seat_id, headroom):
+        return {"seat_id": seat_id, "eq": float(headroom), "floor": 0.0, "assigned": 0}
+
+    def ids(self, stop_risk, copies, *headrooms):
+        free = [self.seat(i, h) for i, h in enumerate(headrooms)]
+        chosen, _ = choose_seats(free, copies, "ratio_10", 0, 0, stop_risk)
+        return [seat["seat_id"] for seat in chosen]
+
+    def test_smallest_seat_that_carries_the_risk_takes_it(self):
+        # 10 x $80 = $800: the $900 seat fits, the $600 seat does not.
+        self.assertEqual(self.ids(80.0, 1, 2500, 900, 600), [1])
+
+    def test_biggest_seat_takes_what_no_seat_can_carry(self):
+        self.assertEqual(self.ids(300.0, 1, 2500, 900, 600), [0])
+
+    def test_copies_beyond_the_fitting_seats_take_most_headroom_first(self):
+        # 10 x $200 = $2,000: only seat 0 fits; the next copy goes to $1,200, not $900.
+        self.assertEqual(self.ids(200.0, 2, 2500, 900, 1200), [0, 2])
+
+    def test_unknown_policy_is_still_rejected(self):
+        with self.assertRaises(ValueError):
+            choose_seats([self.seat(0, 100)], 1, "ratio", 0, 0, 10.0)
+
+
 class RoutedEconomicsTests(unittest.TestCase):
     def setUp(self):
         self.period = Period("test", pd.Timestamp("2023-01-01"),
@@ -60,7 +87,7 @@ class RoutedEconomicsTests(unittest.TestCase):
         rule = Rule(dd=1_000, frozen_floor=0, cost=20)
         harvest = Harvest("none")
         outcomes = []
-        for policy in POLICIES:
+        for policy in POLICIES + ("ratio_10",):
             outcomes.append(simulate_route(
                 offers, self.period,
                 RouteCfg(k=4, copies=2, policy=policy,

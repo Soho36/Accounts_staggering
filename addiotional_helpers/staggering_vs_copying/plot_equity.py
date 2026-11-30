@@ -135,7 +135,8 @@ def figure_for(label, accounts, start, end, subtitle):
     return path, pf
 
 
-def comparison(curves, start, end, subtitle):
+def comparison(curves, start, end, subtitle, title="Profit in live accounts, by approach", name="all_approaches"):
+    assert len(curves) <= len(SERIES), "one fixed colour per series; never cycle"
     fig, ax = plt.subplots(figsize=(12, 6.6), facecolor=SURFACE)
     ends = []
     for (label, pf), color in zip(curves, SERIES):
@@ -153,11 +154,11 @@ def comparison(curves, start, end, subtitle):
                     va="center", fontsize=9, color=INK,
                     arrowprops=dict(arrowstyle="-", color=color, linewidth=1.2, shrinkA=0, shrinkB=0))
     ax.set_xlim(start, end + pd.Timedelta(days=22))
-    fig.suptitle("Profit in live accounts, by approach", x=0.065, y=0.97, ha="left", fontsize=14, color=INK,
-                 fontweight="bold")
+    fig.suptitle(title, x=0.065, y=0.97, ha="left", fontsize=14, color=INK, fontweight="bold")
     fig.text(0.065, 0.92, subtitle + "  ·  account fees not deducted", ha="left", fontsize=10, color=INK2)
     fig.subplots_adjust(left=0.065, right=0.95, top=0.86, bottom=0.06)
-    path = OUT / f"equity_{start:%Y%m%d}_all_approaches.png"
+    OUT.mkdir(parents=True, exist_ok=True)
+    path = OUT / f"equity_{start:%Y%m%d}_{name}.png"
     fig.savefig(path, dpi=130, facecolor=SURFACE)
     plt.close(fig)
     return path

@@ -19,6 +19,11 @@ Both are the unfiltered research baselines: all windows, no run cap, no VWAP gat
 It needs the research repo's minute cache (`Reports/rtl_weekly_flatten_20261027/minutes.npz`).
 Output goes to `results/single_vs_staggering/`; findings are in its `RESULTS.md`.
 
+`ratio_routing.py` (same venv) re-runs only the routed books, once with staggering and once
+per ratio of ratio routing (an order goes to the free seat with the least headroom that is
+still at least T x its stop risk, else to the most headroom). Output and findings:
+`results/ratio_routing/` and its `RESULTS.md`.
+
 ## Model
 
 - **Quote path.** Every contract is replayed on the MT5 1-minute-OHLC quote path (open, low,

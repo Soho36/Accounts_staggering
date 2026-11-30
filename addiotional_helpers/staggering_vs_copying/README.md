@@ -26,7 +26,15 @@ Everything else runs with this project's venv:
 & ..\..\venv\Scripts\python.exe plot_equity.py     # equity curves per account and per book, to results\...\charts
 & ..\..\venv\Scripts\python.exe compare_caps.py    # caps on risk per trade
 & ..\..\venv\Scripts\python.exe dormancy.py        # two +$50 winners a month, routed vs copying
+& ..\..\venv\Scripts\python.exe compare.py --ratio 5 10 20 40   # adds the books under ratio routing
+& ..\..\venv\Scripts\python.exe ratio_routing.py   # ratio routing vs staggering: 2026 + 2020-2026 windows
+& ..\..\venv\Scripts\python.exe ratio_routing.py --charts-only   # its 2026 equity charts
 ```
+
+**Ratio routing** (added 2026-12-01) is a second routing mode for the same books: a signal
+goes to the free seat with the least headroom that is still at least T x its stop risk
+(candle range x $2), and to the most headroom when no seat has that much. A book runs one
+mode, never both. Findings: [`results/ratio_routing/RESULTS.md`](../../results/ratio_routing/RESULTS.md).
 
 ## Files
 

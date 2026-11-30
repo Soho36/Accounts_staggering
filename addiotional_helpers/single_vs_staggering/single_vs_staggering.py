@@ -103,7 +103,9 @@ def load():
 
 
 def arrays(legs):
-    return {k: legs[k].to_numpy() for k in ("sp", "ep", "xp", "entry", "net", "xday", "book")}
+    out = {k: legs[k].to_numpy() for k in ("sp", "ep", "xp", "entry", "net", "xday", "book")}
+    out["risk"] = 2.0 * np.abs(legs["entry"] - legs["stop"]).to_numpy()   # stop risk of one MNQ
+    return out
 
 
 # --------------------------------------------------------------- account ----
@@ -193,10 +195,16 @@ def single(L, start, dd, payouts, budget=np.inf):
     return accounts, 0, len(L["ep"])
 
 
-def routed(L, seats_per_book, start, dd, payouts, budget=np.inf):
+def routed(L, seats_per_book, start, dd, payouts, budget=np.inf, ratio=None, trace=None):
     """Books of one-contract seats; each order goes, when it is submitted, to the free seat of its
     book with the most headroom. A blown seat is replaced at the quote it died while fewer than
-    `budget` accounts have been bought across all books."""
+    `budget` accounts have been bought across all books.
+
+    ratio T: ratio routing instead. The order goes to the free seat with the LEAST headroom that
+    is still >= T x its stop risk; if no free seat has that much, to the most headroom.
+    trace, if a list, receives [book, risk, headroom of the chosen seat, [(risk, headroom at
+    assignment) of the book's seats holding an order or contract], blown on this order, row
+    index, [headroom of the book's other free seats]] per routed order."""
     seats = {b: [Account(start, i) for i in range(k)] for b, k in seats_per_book.items()}
     accounts = [s for book in seats.values() for s in book]
     deaths, missed = [], 0                     # (quote, book) of liquidations not yet replaced
@@ -215,8 +223,20 @@ def routed(L, seats_per_book, start, dd, payouts, budget=np.inf):
             missed += 1
             continue
         s = min(free, key=lambda x: (-x.headroom(dd), x.assigned, x.sid))
+        if ratio is not None:
+            need = ratio * L["risk"][idx]
+            fits = [x for x in free if x.headroom(dd) >= need]
+            if fits:
+                s = min(fits, key=lambda x: (x.headroom(dd), x.assigned, x.sid))
+        if trace is not None:
+            trace.append([book, L["risk"][idx], s.headroom(dd),
+                          [(x.risk_in, x.room_in) for x in seats[book] if x.busy > t], False,
+                          idx, [x.headroom(dd) for x in free if x is not s]])
+        s.risk_in, s.room_in = L["risk"][idx], s.headroom(dd)
         s.assigned += 1
         died = run(s, L, slice(idx, idx + 1), dd, payouts)
+        if trace is not None:
+            trace[-1][4] = died is not None
         s.busy = L["xp"][idx] if died is None else died
         if died is not None:
             seats[book].remove(s)

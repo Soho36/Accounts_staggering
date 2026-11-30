@@ -314,13 +314,33 @@ def _stable_hash(offer_id: int, seat_id: int) -> int:
     return int.from_bytes(hashlib.blake2b(payload, digest_size=8).digest(), "big")
 
 
+def ratio_of(policy: str) -> float | None:
+    """'ratio_10' -> 10.0, the headroom / stop-risk ratio of a ratio-routing policy."""
+    if policy.startswith("ratio_"):
+        return float(policy.split("_", 1)[1])
+    return None
+
+
 def choose_seats(free: list[dict], copies: int, policy: str,
-                 offer_id: int, rr_cursor: int) -> tuple[list[dict], int]:
-    """Choose distinct free seats using entry-time information only."""
-    if policy not in POLICIES:
+                 offer_id: int, rr_cursor: int,
+                 stop_risk: float = 0.0) -> tuple[list[dict], int]:
+    """Choose distinct free seats using entry-time information only.
+
+    ``ratio_<T>`` policies (not in the default grid) send an offer to the free seat with
+    the LEAST headroom that is still >= T x its stop risk, so bigger accounts stay free
+    for bigger trades; seats below that follow, most headroom first.
+    """
+    ratio = ratio_of(policy)
+    if policy not in POLICIES and ratio is None:
         raise ValueError(f"Unknown routing policy: {policy}")
     if not free or copies <= 0:
         return [], rr_cursor
+    if ratio is not None:
+        need = ratio * stop_risk
+        most = sorted(free, key=lambda seat: (-_headroom(seat), seat["assigned"], seat["seat_id"]))
+        fits = sorted((seat for seat in free if _headroom(seat) >= need),
+                      key=lambda seat: (_headroom(seat), seat["assigned"], seat["seat_id"]))
+        return (fits + [seat for seat in most if _headroom(seat) < need])[:copies], rr_cursor
     if policy == "round_robin":
         ordered_ids = sorted(seat["seat_id"] for seat in free)
         at_or_after = [seat_id for seat_id in ordered_ids if seat_id >= rr_cursor]
@@ -472,7 +492,7 @@ def simulate_route(offers: pd.DataFrame, period: Period, cfg: RouteCfg,
         free = [seat for seat in seats.values()
                 if not seat["busy"] and seat["available_after"] < entry]
         chosen, rr_cursor = choose_seats(
-            free, cfg.copies, cfg.policy, row.offer_id, rr_cursor,
+            free, cfg.copies, cfg.policy, row.offer_id, rr_cursor, row.stop_risk,
         )
         n = len(chosen)
         filled += n
