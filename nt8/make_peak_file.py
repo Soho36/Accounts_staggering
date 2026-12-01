@@ -90,7 +90,7 @@ BOOKS = {
         "source": "statement",
         "seats": {
             "PA-PROP-XXXXXX-23": {"instance": 1, "start": "25000", "dd": "1500", "kind": "intraday"},
-            "PA-PROP-XXXXXX-25": {"instance": 2, "start": "25000", "dd": "1500", "kind": "intraday"},
+            "PA-PROP-XXXXXX-09": {"instance": 2, "start": "25000", "dd": "1500", "kind": "intraday"},
             "PA-PROP-XXXXXX-15": {"instance": 3, "start": "50000", "dd": "2500", "kind": "intraday"},
         },
     },
@@ -141,6 +141,19 @@ BOOKS = {
         },
     },
 }
+
+# The real account-number prefix is kept out of Git. Put it (e.g. "PA-PROP-123456")
+# on one line in account_prefix.local next to this script; that file is gitignored.
+# Without it, seat names stay as the "PA-PROP-XXXXXX" placeholder.
+ACCOUNT_PLACEHOLDER = "PA-PROP-XXXXXX"
+_prefix_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "account_prefix.local")
+if os.path.exists(_prefix_file):
+    with io.open(_prefix_file, encoding="utf-8") as _f:
+        _prefix = _f.read().strip()
+    if _prefix:
+        for _book in BOOKS.values():
+            _book["seats"] = {k.replace(ACCOUNT_PLACEHOLDER, _prefix): v
+                              for k, v in _book["seats"].items()}
 
 # Router -> its state folder under Documents\NinjaTrader 8.
 ROUTER_FOLDERS = {"RTL": "PropRouter", "GG": "PropRouterGG"}

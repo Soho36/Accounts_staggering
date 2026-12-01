@@ -10,3 +10,8 @@ nt8/__pycache__/
 /.claude/
 /.codex/
 /nt8/Outputs_logs/
+
+# Live account data stays local
+/nt8/Broker_statement.csv
+/nt8/peaks_to_install/
+/nt8/account_prefix.local
