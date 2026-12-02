@@ -228,6 +228,13 @@ too-large candle cancels the earlier pending entry as a gap or run-cap rejection
 does. The routing studies apply the same limit (Account model, 2026-12-02).
 PropFirm's 50% tier (profit at double the safety net) is not used. Known gaps are
 listed under the README's unresolved limitations.
+**Amended 2026-12-03:** the standalone strategies in `RT30_min_nt8_standalone`
+(RR, GG and their VWAP variants) apply the same limit, from two new settings:
+Account starting balance and Account trailing drawdown. Neither has a default.
+Until both are set, every candle is skipped and an alert is raised, because a
+wrong default would silently set the wrong limit. The check runs before a candle
+overwrites the working entry's stop. A skipped candle therefore never binds an
+older order to its own, too distant stop. Details: `MAE_LIMIT.md` in that project.
 
 ---
 

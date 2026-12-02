@@ -170,7 +170,10 @@ does not shrink with headroom: only **Require headroom covers stop** keeps a
 nearly exhausted seat from taking a trade its drawdown cannot absorb. PropFirm's 50%
 tier is not applied, and static plans are not supported. Background: DECISIONS
 2026-12-02 in `project_memory`. The routing studies apply the same limit; its
-effect on their results is in `results/mae_limit/RESULTS.md`.
+effect on their results is in `results/mae_limit/RESULTS.md`. The standalone
+strategies in `RT30_min_nt8_standalone` apply it too, from their own *Account
+starting balance* and *Account trailing drawdown* settings. Both have no default,
+so set them on every chart (`MAE_LIMIT.md` there).
 
 ### Book manifest, decision key and leases
 
