@@ -160,6 +160,10 @@ namespace NinjaTrader.NinjaScript.AddOns
 
 	public static class PropRouter
 	{
+		// Bump on every behaviour change, like the strategies' ScriptVersion, so the
+		// deployed AddOn file shows which router build it is.
+		public const string Version = "2026.12.02";
+
 		private static readonly object sync = new object();
 		private static readonly Dictionary<string, PropBook> books =
 			new Dictionary<string, PropBook>(StringComparer.OrdinalIgnoreCase);
