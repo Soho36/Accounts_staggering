@@ -29,8 +29,8 @@ generated from it.
 
 ```powershell
 cd nt8\tests
-.\run-router-tests.ps1              # RTL: Result: 16 passed, 0 failed
-.\run-router-tests.ps1 -Router GG   # GG: 16 passed, then 7 passed (cross-router guard)
+.\run-router-tests.ps1              # RTL: Result: 17 passed, 0 failed
+.\run-router-tests.ps1 -Router GG   # GG: 17 passed, then 7 passed (cross-router guard)
 ```
 
 Uses Visual Studio's `csc.exe` when installed, otherwise NinjaTrader's bundled
@@ -39,7 +39,7 @@ hold a freshly built test executable; if the first run prints no results, rerun.
 
 Covers: durable peak-row preservation, strict CSV parsing, manifest/quorum
 readiness, atomic pending reservations, delayed-winner revalidation, transient
-peak capture, lease ownership, fail-closed invalid state.
+peak capture, lease ownership, fail-closed invalid state, 30% MAE limits.
 
 **It does not emulate NinjaTrader's managed-order engine.** Entry re-pricing,
 fills, rejections and position lifecycle are *not* covered — those need Playback.

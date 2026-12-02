@@ -30,8 +30,9 @@ using System.Text;
 //   * RealtimeErrorHandling stays IgnoreAllErrors, as in the original.
 //   * A new green candle re-prices the working entry IN PLACE (managed API), so an
 //     entry order is continuously live - no cancel/resubmit gap.
-//   * Entry gates include the optional green-run cap, window, R:R, gap, plus the
-//     router claim, a one-time startup preflight, and the book quorum.
+//   * Entry gates include the optional green-run cap, window, R:R, gap, PropFirm's 30%
+//     MAE limit, plus the router claim, a one-time startup preflight, and the
+//     book quorum.
 //   * End-of-session flattening is NinjaTrader's built-in handling only.
 //
 // Core order flow is preserved: latest-green-candle stop-limit entry, zero-band
@@ -50,7 +51,7 @@ namespace NinjaTrader.NinjaScript.Strategies
     {
         // Bump on every behaviour change; printed at startup and shown as the
         // strategy description, so the Output window shows which build is running.
-        private const string ScriptVersion = "2026.11.13";
+        private const string ScriptVersion = "2026.12.02";
 
         private Order longOrder;
         private Order entryTimeoutOrder;
@@ -1096,6 +1097,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 sb.Append("|entry_expiry_bars=").Append(EntryExpiryBars.ToString(CultureInfo.InvariantCulture));
             sb.Append("|frozen_offset=").Append(SeatFrozenOffset.ToString("R", CultureInfo.InvariantCulture));
             sb.Append("|unrealized_equity=").Append(UseUnrealizedEquity);
+            sb.Append("|mae=30");
             sb.Append("|require_stop_cover=").Append(RequireHeadroomCoversStop);
             sb.Append("|rr=");
             if (windowRiskRewards != null)
@@ -1125,6 +1127,20 @@ namespace NinjaTrader.NinjaScript.Strategies
             return !startupInterlocked && IsAccountConnected();
         }
 
+        private double GetMaeLimit()
+        {
+            double sodCash = double.NaN;
+            try
+            {
+                sodCash = Account.Get(AccountItem.SodCashValue, Currency.UsDollar);
+            }
+            catch (Exception ex)
+            {
+                ReportRouterFailure("read start-of-day cash; using plan drawdown", ex.Message);
+            }
+            return PropRouterGG.MaeLimit(SeatStartBalance, SeatDrawdown, sodCash);
+        }
+
         private void PublishEquity()
         {
             if (!routerRegistered || Account == null)
@@ -1143,7 +1159,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                     string reason;
                     if (!PropRouterGG.PublishEquity(BookId, InstanceId, routerLease,
-                            equity, IsRouterConnectedAndHealthy(), out reason))
+                            equity, IsRouterConnectedAndHealthy(), out reason, GetMaeLimit()))
                         ReportRouterFailure("publish equity", reason);
                 }
                 catch (Exception ex)
@@ -1306,10 +1322,10 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         /// <summary>
         /// The routing gate. Returns true if this instance may submit the entry.
-        /// Must be called only AFTER every local disqualifier (green-run, window, R:R, gap) has passed —
+        /// Must be called only AFTER every local disqualifier (green-run, window, R:R, gap, MAE) has passed —
         /// a seat that would refuse the trade anyway must never consume an allocation slot.
         /// </summary>
-        private bool MayEnter(double candidateRisk)
+        private bool MayEnter(double plannedLoss)
         {
             if (startupInterlocked)
                 return false;
@@ -1320,9 +1336,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             PublishEquity();
             PublishStatus();
 
-            double requiredHeadroom = RequireHeadroomCoversStop
-                ? candidateRisk * Instrument.MasterInstrument.PointValue * EntryQuantity
-                : 0.0;
+            double requiredHeadroom = RequireHeadroomCoversStop ? plannedLoss : 0.0;
 
             if (RoutingMode == PropRouterModeGG.UnroutedLogOnly)
             {
@@ -1333,7 +1347,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     return true;
                 }
                 Print($"[{Time[0]}] [{EntrySignalName}] 👁 log-only, ENTRY STILL SUBMITTED — " +
-                      PropRouterGG.Preview(BookId, InstanceId, routerLease, GlobalCopies, requiredHeadroom));
+                      PropRouterGG.Preview(BookId, InstanceId, routerLease, GlobalCopies, requiredHeadroom, plannedLoss));
                 return true;
             }
 
@@ -1349,7 +1363,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             lock (routerStatusSync)
             {
                 granted = PropRouterGG.TryClaim(BookId, InstanceId, routerLease,
-                    Time[0], GlobalCopies, requiredHeadroom, out reason);
+                    Time[0], GlobalCopies, requiredHeadroom, out reason, plannedLoss);
                 if (granted)
                 {
                     // TryClaim atomically marks the router seat Pending. Mirror that
@@ -2438,7 +2452,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             // A red/doji bar supplies no replacement signal: keep the pending entry
             // and its router reservation, matching the standalone strategy and MT5.
             // Preserve cancellation for a rejected GREEN signal (green-run cap, invalid
-            // R:R/risk, or gap). Order callbacks release ownership after confirmation.
+            // R:R/risk, gap, or 30% MAE limit). Order callbacks release ownership after confirmation.
             if (Close[0] > Open[0] && !renewedEntry && IsActiveOrder(longOrder)
                 && entryOrderBarTime != Core.Globals.MinDate && Time[0] > entryOrderBarTime)
             {
@@ -2504,6 +2518,14 @@ namespace NinjaTrader.NinjaScript.Strategies
                 return false;
             }
 
+            double plannedLoss = candidateRisk * Instrument.MasterInstrument.PointValue * EntryQuantity;
+            double maeLimit = GetMaeLimit();
+            if (!(plannedLoss > 0 && plannedLoss <= maeLimit))
+            {
+                Print($"[{Time[0]}] [{EntrySignalName}] Skipped candle: planned loss {plannedLoss:F2} exceeds or cannot be compared to 30% MAE limit {maeLimit:F2}.");
+                return false;
+            }
+
             EntrySetup candidate = new EntrySetup(Time[0], candidateEntryPrice,
                 candidateStopPrice, candidateRisk, candidateRiskReward);
 
@@ -2518,7 +2540,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
 
             // === ROUTING GATE — every local disqualifier has now passed ===
-            if (!MayEnter(candidateRisk))
+            if (!MayEnter(plannedLoss))
                 return false;
 
             SubmitEntrySetup(candidate, "new routed signal");

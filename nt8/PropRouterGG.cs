@@ -68,6 +68,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 		public double		StartBalance;
 		public double		DrawdownSize;
 		public double		FrozenOffset;
+		internal double MaeLossLimit;
 		public double		Equity			= double.NaN;
 		public double		Peak			= double.NaN;
 
@@ -138,6 +139,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 	{
 		public int			Copies;
 		public double		RequiredHeadroom;
+		public double PlannedLoss;
 		public int			TopologyVersion;
 		public List<int>	Winners		= new List<int>();
 		public string		Detail			= string.Empty;
@@ -336,8 +338,20 @@ namespace NinjaTrader.NinjaScript.AddOns
 		// State publishing - called from account, order and bar events
 		// =====================================================================
 
+		// PropFirm legacy 30% negative P&L (MAE) limit. Below the safety net (drawdown + $100)
+		// the basis is the plan's trailing drawdown; from there on, start-of-day profit.
+		internal static double MaeLimit(double startBalance, double drawdown, double sodCash)
+		{
+			if (!IsFinite(startBalance) || startBalance <= 0 || !IsFinite(drawdown) || drawdown <= 0)
+				return 0;
+			double profit = sodCash - startBalance;
+			double safetyNet = drawdown + 100;
+			double basis = IsFinite(profit) && profit >= safetyNet ? profit : drawdown;
+			return 0.30 * basis;
+		}
+
 		public static bool PublishEquity(string book, int instanceId, Guid lease,
-			double equity, bool connected, out string reason)
+			double equity, bool connected, out string reason, double maeLossLimit = 0)
 		{
 			lock (sync)
 			{
@@ -348,6 +362,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 
 				seat.LeaseHeartbeatAsOf = DateTime.UtcNow;
 				seat.Connected = connected;
+				seat.MaeLossLimit = IsFinite(maeLossLimit) ? maeLossLimit : 0;
 
 				if (!IsFinite(equity) || equity <= 0)
 				{
@@ -527,7 +542,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 		/// reads the same cached answer, so all instances agree regardless of thread order.
 		/// </summary>
 		public static bool TryClaim(string book, int instanceId, Guid lease,
-			DateTime barTime, int copies, double requiredHeadroom, out string reason)
+			DateTime barTime, int copies, double requiredHeadroom, out string reason, double plannedLoss = 0)
 		{
 			lock (sync)
 			{
@@ -543,7 +558,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 						"copies mismatch: book manifest requires {0}, caller supplied {1}", b.Copies, copies);
 					return false;
 				}
-				if (!IsFinite(requiredHeadroom) || requiredHeadroom < 0)
+				if (!IsFinite(requiredHeadroom) || requiredHeadroom < 0 || !IsFinite(plannedLoss) || plannedLoss < 0)
 				{
 					reason = "requiredHeadroom must be finite and non-negative";
 					return false;
@@ -558,9 +573,10 @@ namespace NinjaTrader.NinjaScript.AddOns
 				{
 					decision = new RoutingDecisionGG();
 					decision.Copies = copies;
+					decision.PlannedLoss = plannedLoss;
 					decision.RequiredHeadroom = requiredHeadroom;
 					decision.TopologyVersion = b.TopologyVersion;
-					decision.Winners = Allocate(b, copies, requiredHeadroom, out decision.Detail);
+					decision.Winners = Allocate(b, copies, requiredHeadroom, plannedLoss, out decision.Detail);
 
 					b.Decisions[key] = decision;
 					b.DecisionOrder.Enqueue(key);
@@ -577,7 +593,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 
 					Log(b.BookKey, barTime, copies, decision.Winners, decision.Detail, b);
 				}
-				else if (decision.Copies != copies
+				else if (decision.Copies != copies || decision.PlannedLoss != plannedLoss
 					|| BitConverter.DoubleToInt64Bits(decision.RequiredHeadroom)
 						!= BitConverter.DoubleToInt64Bits(requiredHeadroom)
 					|| decision.TopologyVersion != b.TopologyVersion)
@@ -605,7 +621,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 				bool granted = decision.Winners.Contains(instanceId);
 				if (granted && (caller.Status != SeatStatusGG.Free
 					|| !caller.HasEquity || caller.Headroom <= 0
-					|| caller.Headroom < decision.RequiredHeadroom))
+					|| plannedLoss > caller.MaeLossLimit || caller.Headroom < decision.RequiredHeadroom))
 				{
 					reason = string.Format(CultureInfo.InvariantCulture,
 						"selected earlier but no longer eligible at claim (status={0}, headroom={1:R}, required={2:R}); no reroute",
@@ -640,7 +656,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 
 		/// <summary>Non-mutating view of what the router would decide. Used by UnroutedLogOnly.</summary>
 		public static string Preview(string book, int instanceId, Guid lease,
-			int copies, double requiredHeadroom)
+			int copies, double requiredHeadroom, double plannedLoss = 0)
 		{
 			lock (sync)
 			{
@@ -649,14 +665,14 @@ namespace NinjaTrader.NinjaScript.AddOns
 				string validation;
 				if (!TryGetSeat(book, instanceId, lease, out b, out seat, out validation))
 					return "preview refused: " + validation;
-				if (copies != b.Copies || !IsFinite(requiredHeadroom) || requiredHeadroom < 0)
+				if (copies != b.Copies || !IsFinite(requiredHeadroom) || requiredHeadroom < 0 || !IsFinite(plannedLoss) || plannedLoss < 0)
 					return string.Format(CultureInfo.InvariantCulture,
 						"preview refused: manifest copies={0}, caller copies={1}, requiredHeadroom={2:R}",
 						b.Copies, copies, requiredHeadroom);
 
 				seat.LeaseHeartbeatAsOf = DateTime.UtcNow;
 				string detail;
-				List<int> winners = Allocate(b, copies, requiredHeadroom, out detail);
+				List<int> winners = Allocate(b, copies, requiredHeadroom, plannedLoss, out detail);
 				return string.Format(CultureInfo.InvariantCulture, "would route to [{0}] ({1}); this seat {2}",
 					winners.Count == 0 ? "none" : string.Join(",", winners),
 					detail,
@@ -692,7 +708,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 		}
 
 		// Caller must hold the lock.
-		private static List<int> Allocate(PropBookGG b, int copies, double requiredHeadroom, out string detail)
+		private static List<int> Allocate(PropBookGG b, int copies, double requiredHeadroom, double plannedLoss, out string detail)
 		{
 			// Pending exposure is broker exposure, not a heartbeat. It remains reserved
 			// even when the owning chart is stale or disconnected.
@@ -711,6 +727,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 				.Where(s => !s.Paused
 						 && s.Status == SeatStatusGG.Free
 						 && s.Headroom > 0
+						 && plannedLoss <= s.MaeLossLimit
 						 && s.Headroom >= requiredHeadroom)
 				.OrderByDescending(s => s.Headroom)
 				.ThenBy(s => s.TradesTaken)

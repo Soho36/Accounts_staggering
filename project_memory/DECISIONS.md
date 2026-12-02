@@ -101,12 +101,23 @@ persisted back.
 **Reason:** A peak that is too low puts the floor too low, making a damaged seat
 look pristine and attracting the next trade. Fail closed instead.
 
+### 2026-12-02 — Routers and strategies follow PropFirm legacy-account rules
+
+**Decision:** Model the rules of PropFirm legacy PA accounts, including the 30%
+negative P&L (MAE) limit. PropFirm 4.0 rules for newly sold accounts are out of scope.
+**Reason:** The routed book trades legacy accounts, and PropFirm enforces the 30% rule
+on them: the user has received several violation notices. Sources describing
+PropFirm 4.0 do not apply. Rule text: PropFirm help centre, "Legacy 30% Negative P&L Rule
+(MAE)".
+**Consequence:** Static plans are not modelled; PropFirm no longer offers them.
+
 ---
 
 ## Fidelity to the original strategy
 
 The overriding constraint: **nothing may suppress an entry the original strategy
 would have taken.** Fill behaviour must match what `signal_router.py` measured.
+One deliberate exception: PropFirm's 30% negative P&L limit (2026-12-02 below).
 
 ### 2026-08-24 — RealtimeErrorHandling stays `IgnoreAllErrors`
 
@@ -167,6 +178,8 @@ book quorum.
 have taken, and made a cash difference unattributable.
 **Note:** the preflight flag was renamed `startupInterlocked` so it cannot be
 confused with in-session disarming.
+**Amended 2026-12-02:** the 30% negative P&L limit also withholds an entry (entry
+below). It skips one candle and never disarms the seat.
 
 ### 2026-08-24 — Gap-skipped candles keep the working order's own setup
 
@@ -177,6 +190,24 @@ protected with a *newer* candle's stop — often above the fill, giving negative
 risk with no guard. That is a defect, not a spec, and it is inconsistent with the
 exported data where every trade's stop belongs to its own entry candle.
 **This is a deliberate divergence from the original.** Do not "restore" it.
+
+### 2026-12-02 — PropFirm's 30% negative P&L limit withholds entries
+
+**Decision:** Skip a candle whose planned loss (candle range × point value ×
+quantity) exceeds the seat's 30% limit, before re-pricing or routing; the router
+never selects a seat whose limit is below the planned loss. Limit formula:
+`PropRouter.MaeLimit`, explained in `nt8/README.md`.
+**Reason:** An PropFirm legacy-account rule (Account model, 2026-12-02); repeated
+breaches bring warnings and restrictions. With one contract per seat, skipping is
+the only compliant choice short of changing the stop.
+**This is a deliberate exception to the fidelity constraint.** Do not remove it
+to match `signal_router.py`.
+**Consequence:** Live trading diverges from the studies on large candles: the
+seat skips, or the signal goes to the next seat by headroom, and a too-large
+candle cancels the earlier pending entry as a gap or run-cap rejection does.
+`signal_router.py` and `account_farming.py` do not model the limit. PropFirm's 50%
+tier (profit at double the safety net) is not used. Known gaps are listed under
+the README's unresolved limitations.
 
 ---
 

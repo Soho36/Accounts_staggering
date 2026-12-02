@@ -111,6 +111,7 @@ A seat only competes if **all** of these hold:
 - its account is connected;
 - its peak came from the seed file (never bootstrapped from current equity);
 - `headroom > 0`;
+- this candle's planned loss fits the seat's 30% MAE limit (`nt8/README.md`);
 - with *Require headroom covers stop* enabled, `headroom >= this candle's stop risk`.
 
 If the book is not ready, **nobody** trades. That is fail-closed and deliberate.
@@ -165,7 +166,7 @@ identity `change in headroom = change in equity - change in floor`.
 | Two accounts hold positions at once | `InPosition` does not consume `R` |
 | `winners=[none]` while a seat has a working order | `need = R - pending = 0` |
 | One seat wins many signals in a row | It genuinely has the most headroom |
-| A seat is skipped although it is flat | Book not ready, or another seat ranks higher |
+| A seat is skipped although it is flat | Book not ready, another seat ranks higher, or the candle's planned loss exceeds its 30% MAE limit |
 | A busy seat prints no red-candle line | It returns early while in a position |
 | `unregister refused while seat status is InPosition` | The seat holds real broker exposure; the reservation is retained on purpose |
 

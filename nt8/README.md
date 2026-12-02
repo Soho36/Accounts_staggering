@@ -59,7 +59,8 @@ strategy-level end-of-day cutoff has been removed in favour of NinjaTrader's
 built-in session close.
 
 Fill behaviour must match what `signal_router.py` measured, so nothing may
-suppress an entry the original would have taken. The only additions that can
+suppress an entry the original would have taken, with one deliberate exception:
+PropFirm's 30% negative P&L limit (below). Otherwise the only additions that can
 withhold an entry are the router claim itself, the one-time startup preflight,
 and the full-book quorum — all of which exist to keep live allocation faithful to
 the study rather than to add a risk policy. Routing, state publication and
@@ -73,12 +74,12 @@ against a minimal `Globals.UserDataDir` stub:
 & .\tests\run-router-tests.ps1
 ```
 
-The current suite has 16 cases covering durable row preservation, strict CSV
+The current suite has 17 cases covering durable row preservation, strict CSV
 parsing, manifest/quorum readiness, atomic pending reservations, delayed-winner
-revalidation, transient peak capture, ownership/leases and fail-closed invalid
-state, plus truthful blocked-order persistence reporting. It does **not** emulate
-NinjaTrader's managed-order engine; the Playback checklist remains mandatory for
-the strategy and broker lifecycle.
+revalidation, transient peak capture, ownership/leases, fail-closed invalid
+state and the 30% MAE limit, plus truthful blocked-order persistence reporting.
+It does **not** emulate NinjaTrader's managed-order engine; the Playback
+checklist remains mandatory for the strategy and broker lifecycle.
 
 `signal_router.py` intentionally remains a completed-trade allocation model. It
 does not simulate red-candle order placement, pending stop orders, re-pricing,
@@ -125,9 +126,10 @@ Routed mode fails closed unless all of the following are true:
 4. Peak persistence is healthy.
 
 Only after the full book is ready can a seat be eligible. An eligible winner
-must also be `Free`, have positive headroom, and—when **Require headroom covers
-stop** is enabled—have headroom at least equal to the candidate candle's nominal
-initial stop risk.
+must also be `Free`, have positive headroom, have a 30% MAE limit at least equal
+to the candle's planned loss, and—when **Require headroom covers stop** is
+enabled—have headroom at least equal to the candidate candle's nominal initial
+stop risk.
 
 A granted or working entry remains `Pending` and reserved in the `R` count. A filled position remains
 registered and must stay fresh, but is invisible to winner selection until it is
@@ -144,6 +146,30 @@ others stale and cached `FAIL_CLOSED` for the whole book. A seat still goes
 stale when its strategy is disabled or its thread stops responding, and an
 account disconnect still fails the book closed. A quiet or paused feed no longer
 does.
+
+### PropFirm 30% negative P&L (MAE) limit
+
+The seats are PropFirm legacy accounts, whose open loss may not exceed 30% of the
+start-of-day profit balance. Each seat derives its limit from its configured
+starting balance and trailing drawdown plus NinjaTrader's start-of-day cash
+(`SodCashValue`):
+
+```text
+profit = start-of-day cash - starting balance
+limit  = 30% x drawdown   while profit < drawdown + 100 (the safety net)
+limit  = 30% x profit     once profit >= drawdown + 100
+```
+
+A 25K seat ($1,500 drawdown) starts at $450 and a 50K seat ($2,500) at $750. That
+stays the limit until start-of-day profit reaches the safety net, including while
+the account is below its starting balance. The planned loss is candle range x
+point value x quantity. A candle above the seat's own limit is skipped before
+re-pricing or routing (`Skipped candle: planned loss ...` in the Output window),
+and the router passes the signal to the next eligible seat by headroom. The limit
+does not shrink with headroom: only **Require headroom covers stop** keeps a
+nearly exhausted seat from taking a trade its drawdown cannot absorb. PropFirm's 50%
+tier is not applied, and static plans are not supported. Background: DECISIONS
+2026-12-02 in `project_memory`.
 
 ### Book manifest, decision key and leases
 
@@ -593,6 +619,13 @@ Output text separately when testing that mode.
   non-filling stop-limit. A null API return triggers an emergency market exit,
   but there is no independent accepted/working acknowledgement timeout. This is
   the primary live-release blocker.
+- **The 30% MAE limit covers only the planned stop distance.** A planned loss
+  equal to the limit is allowed, so slippage past the stop, or the 60-second wait
+  before an unfilled stop-limit becomes a market exit, can push the open loss
+  over 30%. The start-of-day balance comes from `SodCashValue`, which NinjaTrader
+  often reports as 0 on Rithmic; every seat then uses 30% of its drawdown, which
+  is never above PropFirm's limit but ignores profit above the safety net. Both left
+  as is on 2026-12-02.
 - **Take-profit limit non-fill.** Bar-close target evaluation is intentional and
   unchanged from the original rules, but the limit submitted at close plus
   offset is not guaranteed to fill. There is no independent accepted/working

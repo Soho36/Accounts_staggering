@@ -59,6 +59,7 @@ internal static class PropRouterRegressionTests
         Run("registration default Free is not status evidence", TestExplicitStatusIsRequiredForQuorum);
         Run("invalid current equity immediately revokes readiness", TestInvalidCurrentEquityRevokesReadiness);
         Run("a not-ready first claim stays denied for that signal", TestNotReadyDecisionCannotGrantLater);
+        Run("MAE bases and one-tick candle boundary across seats", TestMaeLimits);
         Run("max-headroom winner is deterministic once the book is ready", TestMaxHeadroomWinner);
         Run("a grant atomically reserves the R=1 pending slot", TestGrantAtomicallyReservesPendingSlot);
         Run("a delayed cached winner is denied without rerouting if it becomes ineligible", TestDelayedWinnerInvalidation);
@@ -206,6 +207,33 @@ internal static class PropRouterRegressionTests
             new DateTime(2026, 8, 17, 1, 0, 0), 1, 0, out reason);
         Expect(!granted, "claim was granted before quorum was present");
         ExpectContains(reason, "registered seats=5, expected exactly 6", "quorum failure reason");
+    }
+
+    private static void TestMaeLimits()
+    {
+        ExpectNearlyEqual(450, PropRouter.MaeLimit(25000, 1500, double.NaN), "missing SOD");
+        ExpectNearlyEqual(1200, PropRouter.MaeLimit(50000, 2500, 54000), "profit based");
+        ExpectNearlyEqual(750, PropRouter.MaeLimit(50000, 2500, 52599), "below safety net");
+        ExpectNearlyEqual(780, PropRouter.MaeLimit(50000, 2500, 52600), "at safety net");
+        const string book = "MAE_LIMITS";
+        var seeds = new[] { new Seed("MAE-A", 25000, 1500, 26500), new Seed("MAE-B", 25000, 1500, 26500) };
+        WriteSeed(book, seeds);
+        var leases = new Guid[2];
+        string reason;
+        for (int i = 0; i < seeds.Length; i++)
+        {
+            Expect(PropRouter.Register(book, i+1, seeds[i].Account, 25000, 1500, 100,
+                2, 1, ConfigKey, out leases[i], out reason), reason);
+            double equity = 28000 - i * 500;
+            PublishReady(book, i+1, leases[i], equity);
+            Expect(PropRouter.PublishEquity(book, i+1, leases[i], equity, true, out reason,
+                i == 0 ? 450 : 600), reason);
+        }
+        ExpectContains(PropRouter.Preview(book, 1, leases[0], 1, 0, 225 * 2), "would route to [1]", "exact MNQ limit");
+        DateTime bar = new DateTime(2026, 12, 2, 12, 0, 0);
+        Expect(!PropRouter.TryClaim(book, 1, leases[0], bar, 1, 0, out reason, 225.25 * 2), "one tick over");
+        ExpectContains(reason, "winners=[2]", "alternative eligible seat");
+        Expect(PropRouter.TryClaim(book, 2, leases[1], bar, 1, 0, out reason, 225.25 * 2), reason);
     }
 
     private static void TestMaxHeadroomWinner()
