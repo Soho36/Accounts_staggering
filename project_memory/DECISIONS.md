@@ -111,6 +111,26 @@ PropFirm 4.0 do not apply. Rule text: PropFirm help centre, "Legacy 30% Negative
 (MAE)".
 **Consequence:** Static plans are not modelled; PropFirm no longer offers them.
 
+### 2026-12-02 — The routing studies apply the 30% limit by default
+
+**Decision:** `compare.py` (routed books and copying accounts),
+`single_vs_staggering.py` and `signal_router.py` apply the 30% negative P&L limit
+with the live router's formula (`account_farming.mae_limit`). Start-of-day
+profit is the balance when the research-clock date changes (midnight there falls
+in the CME break). A routed signal goes only to free seats whose limit covers its
+stop risk; a copying account skips the trade; the every-candle single account
+counts the stop risk of all its working and open contracts.
+**Reason:** The live router enforces the limit (fidelity section, 2026-12-02).
+Without it the studies let seats take trades the live book refuses and hide the
+breaches behind PropFirm's notices.
+**Consequence:** Results written before 2026-12-02 ignore the limit;
+`--no-mae-limit`, `MAE_LIMIT = False` or `RouteCfg(mae_limit=False)` reproduce
+them, and `results/mae_limit/RESULTS.md` shows what it changes. A copying skip is
+approximate: the single-account stream cannot show the trade the EA would have
+taken while flat. `dormancy.py` and `compare_caps.py` keep their own engines
+without the limit. Not modelled: slippage beyond the stop, the 50% tier,
+*Require headroom covers stop*.
+
 ---
 
 ## Fidelity to the original strategy
@@ -202,12 +222,12 @@ breaches bring warnings and restrictions. With one contract per seat, skipping i
 the only compliant choice short of changing the stop.
 **This is a deliberate exception to the fidelity constraint.** Do not remove it
 to match `signal_router.py`.
-**Consequence:** Live trading diverges from the studies on large candles: the
-seat skips, or the signal goes to the next seat by headroom, and a too-large
-candle cancels the earlier pending entry as a gap or run-cap rejection does.
-`signal_router.py` and `account_farming.py` do not model the limit. PropFirm's 50%
-tier (profit at double the safety net) is not used. Known gaps are listed under
-the README's unresolved limitations.
+**Consequence:** Live trading diverges from the original strategy on large
+candles: the seat skips, or the signal goes to the next seat by headroom, and a
+too-large candle cancels the earlier pending entry as a gap or run-cap rejection
+does. The routing studies apply the same limit (Account model, 2026-12-02).
+PropFirm's 50% tier (profit at double the safety net) is not used. Known gaps are
+listed under the README's unresolved limitations.
 
 ---
 

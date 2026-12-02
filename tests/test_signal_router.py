@@ -107,10 +107,11 @@ class RoutedEconomicsTests(unittest.TestCase):
             ("2023-01-01 11:00", "2023-01-01 11:30", 5, -1, 5, 10),
         ])
         rule = Rule(dd=10, frozen_floor=0, cost=2)
+        # A $10 toy drawdown has a $3 30% limit; that rule is not what this test is about.
         result = simulate_route(
             offers, self.period,
             RouteCfg(k=1, copies=1, policy="round_robin",
-                     replacement_reserve=2, split=1.0),
+                     replacement_reserve=2, split=1.0, mae_limit=False),
             Harvest("none"), rule,
         )
 
@@ -146,7 +147,7 @@ class RoutedEconomicsTests(unittest.TestCase):
         result = simulate_route(
             offers, self.period,
             RouteCfg(k=6, copies=3, policy="round_robin",
-                     replacement_reserve=20, split=1.0),
+                     replacement_reserve=20, split=1.0, mae_limit=False),
             Harvest("none"), Rule(dd=10, frozen_floor=0, cost=2),
         )
 

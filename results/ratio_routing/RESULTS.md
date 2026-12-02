@@ -3,6 +3,10 @@
 2026-12-01. Two ways for a routed book to choose the account that takes a signal. A book
 runs one of them, never both.
 
+> Produced without PropFirm's 30% negative P&L limit, which the studies apply from 2026-12-02.
+> `--no-mae-limit` reproduces these figures; what the limit changes is in
+> [`../mae_limit/RESULTS.md`](../mae_limit/RESULTS.md).
+
 | Mode | The signal goes to |
 |---|---|
 | **Staggering** (live today) | the free account with the most headroom |

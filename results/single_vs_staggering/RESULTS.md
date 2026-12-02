@@ -1,5 +1,9 @@
 # One account versus routed seats, every candle traded
 
+> Produced without PropFirm's 30% negative P&L limit, which the studies apply from 2026-12-02.
+> `--no-mae-limit` reproduces these figures; what the limit changes is in
+> [`../mae_limit/RESULTS.md`](../mae_limit/RESULTS.md).
+
 2026-11-26. Every red and every green M30 breakout traded as its own one-contract position.
 **One account** takes all of them. The **routed book** gives each signal to a one-contract
 seat (3 RTL + 3 GG, most headroom first) and misses signals when all seats of a book are

@@ -70,3 +70,11 @@ commission; `Candle_range` in points. Times are the research clock (Chicago + 8 
 - **"+ 1 seat a month" for staggering** adds seats to the RTL and GG books in turn and sets
   copies per signal to live seats // 3, as extra groups of three would.
 - **Risk cap = EA filter.** A capped signal cancels the pending order and places none.
+- **PropFirm's 30% negative P&L limit applies (from 2026-12-02).** As in the live router, a seat
+  takes a signal only if its stop risk is at most 30% of the seat's start-of-day profit, or
+  $450 while that profit is below the Safety Net; a copying account skips the trade.
+  `--no-mae-limit` (`compare.py`, `ratio_routing.py`) reproduces earlier results. A copying
+  skip only removes the trade from the single-account stream, while the live EA would be
+  free for the next signal. Against `build_caps.py`'s re-simulated caps of $400 and $600
+  that changes copying's 12-month cash + equity by a median of $0 to $1,100 either way.
+  With and without, every study: [`results/mae_limit/RESULTS.md`](../../results/mae_limit/RESULTS.md).

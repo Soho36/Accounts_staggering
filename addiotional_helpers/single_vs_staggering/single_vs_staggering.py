@@ -17,17 +17,26 @@ close on 8 days since the start or the last payout, take everything above start 
 in $500 blocks. A blown account is replaced at once at the quote it died, unless the
 `replaced` column says otherwise.
 
+PropFirm's 30% negative P&L limit (account_farming.mae_limit) applies: an account may take a
+contract only if its stop risk, plus the stop risk of the account's contracts still working
+or open, is at most 30% of the account's start-of-day profit, or 30% of the drawdown while
+that profit is below the Safety Net ($450 at $1,500). No contract spans two trading days.
+--no-mae-limit (or MAE_LIMIT = False) reproduces the results from before 2026-12-02.
+
 Approaches
-    single   one account takes every contract of both strategies and never misses one;
+    single   one account takes every contract of both strategies that the 30% limit allows;
              contracts open at a liquidation are lost, later fills go to the new account
     routed   a book per strategy, K seats each; a signal goes at its order submission to
-             the free seat with the most headroom (ties: fewest trades, lowest id); a seat
-             holds one order or contract at a time; no free seat = missed
+             the free seat with the most headroom (ties: fewest trades, lowest id) among those
+             whose 30% limit covers its stop risk; a seat holds one order or contract at a
+             time; no such seat = missed
 
 Usage (MT5_Redgreen_tester venv, which has the minute cache):
     python single_vs_staggering.py
 """
 import argparse
+import functools
+import heapq
 import sys
 from pathlib import Path
 
@@ -36,7 +45,9 @@ import pandas as pd
 
 RESEARCH = Path(r"I:\PycharmProjects\MT5_Redgreen_tester")
 sys.path.insert(0, str(RESEARCH / "python"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import rtl_weekly_engine as e  # noqa: E402
+import account_farming as af  # noqa: E402
 
 RUNS = {"RTL": RESEARCH / "Reports/rtl_every_red_independent_20261126/verified_trades.csv",
         "GG": RESEARCH / "Reports/gg_every_green_independent_20261126/verified_trades.csv"}
@@ -46,6 +57,7 @@ QUOTE = {0: 0, 20: 1, 40: 2, 59: 3}     # usual second of the minute -> quote in
 FROZEN, FEE = 100.0, 200.0
 ONE, BOOK = "One account, every contract", "Routed, RTL 3 + GG 3 seats"
 QUOTES = TMIN = DATES = None
+MAE_LIMIT = True                        # default for single()/routed(): apply the 30% limit
 
 
 # ------------------------------------------------------------------ data ----
@@ -98,12 +110,14 @@ def load():
     assert (t.ep >= t.sp).all() and (t.xp > t.ep)[~same].all() and (t.xp == t.ep)[same].all()
     assert (quotes[t.xp[~stops]] == t.exit[~stops]).all()
     t["net"] = t.net_cents / 100
+    t["sday"] = bars["date"][t.sp // 4]
     t["xday"] = bars["date"][t.xp // 4]
+    assert t.sday.eq(t.xday).all(), "a contract spans two trading days; the 30% limit model assumes none does"
     return t.sort_values(["ep", "xp"]).reset_index(drop=True), quotes, tmin, bars["date"]
 
 
 def arrays(legs):
-    out = {k: legs[k].to_numpy() for k in ("sp", "ep", "xp", "entry", "net", "xday", "book")}
+    out = {k: legs[k].to_numpy() for k in ("sp", "ep", "xp", "entry", "net", "sday", "xday", "book")}
     out["risk"] = 2.0 * np.abs(legs["entry"] - legs["stop"]).to_numpy()   # stop risk of one MNQ
     return out
 
@@ -116,9 +130,23 @@ class Account:
         self.dead = None
         self.days, self.trades, self.assigned, self.busy, self.max_open = set(), 0, 0, -1, 0
         self.payouts = []                      # (quote position, amount)
+        self.sod_day, self.sod = None, 0.0     # start-of-day profit, for the 30% limit
+        self.refused = []                      # submission positions of contracts the limit refused
 
     def headroom(self, dd):
         return self.eq - min(self.peak - dd, FROZEN)
+
+    def limit(self, day, dd):
+        """30% negative P&L limit on trading day `day`. The first call on a day records the
+        balance, so call it before anything on that day changes the balance."""
+        if self.sod_day != day:
+            self.sod_day, self.sod = day, self.eq
+        return af.mae_limit(rule(dd), self.sod)
+
+
+@functools.lru_cache(maxsize=None)
+def rule(dd):
+    return af.Rule(dd=dd, frozen_floor=FROZEN, cost=FEE)
 
 
 def equity(eq0, ep, xp, entry, net):
@@ -175,18 +203,50 @@ def run(acc, L, s, dd, payouts):
     return None
 
 
-def single(L, start, dd, payouts, budget=np.inf):
-    """One account takes every contract; a blown account is replaced at the quote it died while
-    fewer than `budget` accounts have been bought."""
+def taken(acc, L, dd):
+    """Yield (contracts, slice) for run(): the clusters of the contracts that `acc` takes under
+    the 30% limit. A contract is taken if, at its submission, its stop risk plus that of the
+    account's contracts still working or open fits the day's limit; refused ones go to
+    acc.refused. Each day is decided at its start from the balance the earlier clusters left,
+    so run() has to finish every cluster before the next one is requested."""
+    day = L["sday"]
+    cuts = np.flatnonzero(day[1:] != day[:-1]) + 1
+    for lo, hi in zip(np.r_[0, cuts], np.r_[cuts, len(day)]):
+        limit = acc.limit(day[lo], dd)
+        keep, live, used = [], [], 0.0             # live: heap of (exit, risk) still working or open
+        for i in lo + np.argsort(L["sp"][lo:hi], kind="stable"):
+            while live and live[0][0] <= L["sp"][i]:
+                used -= heapq.heappop(live)[1]
+            if used + L["risk"][i] <= limit:
+                heapq.heappush(live, (L["xp"][i], L["risk"][i]))
+                used += L["risk"][i]
+                keep.append(i)
+            else:
+                acc.refused.append(L["sp"][i])
+        if keep:
+            part = {k: v[np.sort(keep)] for k, v in L.items()}
+            for i, j in clusters(part["ep"], part["xp"]):
+                yield part, slice(i, j)
+
+
+def single(L, start, dd, payouts, budget=np.inf, mae=None):
+    """One account takes every contract (with mae, default MAE_LIMIT, every one the 30% limit
+    allows); a blown account is replaced at the quote it died while fewer than `budget`
+    accounts have been bought."""
+    mae = MAE_LIMIT if mae is None else mae
     accounts = [Account(start)]
     first = 0
     while first < len(L["ep"]):
         rest = {k: v[first:] for k, v in L.items()}
-        died = None
-        for i, j in clusters(rest["ep"], rest["xp"]):
-            died = run(accounts[-1], rest, slice(i, j), dd, payouts)
+        acc, died = accounts[-1], None
+        parts = (taken(acc, rest, dd) if mae
+                 else ((rest, slice(i, j)) for i, j in clusters(rest["ep"], rest["xp"])))
+        for part, s in parts:
+            died = run(acc, part, s, dd, payouts)
             if died is not None:
                 break
+        if died is not None:                     # the dead account refused nothing after it died
+            acc.refused = [p for p in acc.refused if p < died]
         if died is None or len(accounts) >= budget:
             break
         # Contracts open at the liquidation are lost; later fills go to the new account.
@@ -195,16 +255,20 @@ def single(L, start, dd, payouts, budget=np.inf):
     return accounts, 0, len(L["ep"])
 
 
-def routed(L, seats_per_book, start, dd, payouts, budget=np.inf, ratio=None, trace=None):
+def routed(L, seats_per_book, start, dd, payouts, budget=np.inf, ratio=None, trace=None, mae=None):
     """Books of one-contract seats; each order goes, when it is submitted, to the free seat of its
     book with the most headroom. A blown seat is replaced at the quote it died while fewer than
     `budget` accounts have been bought across all books.
 
+    mae (default MAE_LIMIT): only free seats whose 30% limit covers the order's stop risk are
+    candidates. An order none of them may take is missed and recorded in the refused list of
+    the seat that would otherwise have had it.
     ratio T: ratio routing instead. The order goes to the free seat with the LEAST headroom that
     is still >= T x its stop risk; if no free seat has that much, to the most headroom.
     trace, if a list, receives [book, risk, headroom of the chosen seat, [(risk, headroom at
     assignment) of the book's seats holding an order or contract], blown on this order, row
-    index, [headroom of the book's other free seats]] per routed order."""
+    index, [headroom of the book's other candidate seats]] per routed order."""
+    mae = MAE_LIMIT if mae is None else mae
     seats = {b: [Account(start, i) for i in range(k)] for b, k in seats_per_book.items()}
     accounts = [s for book in seats.values() for s in book]
     deaths, missed = [], 0                     # (quote, book) of liquidations not yet replaced
@@ -222,6 +286,13 @@ def routed(L, seats_per_book, start, dd, payouts, budget=np.inf, ratio=None, tra
         if not free:
             missed += 1
             continue
+        if mae:
+            allowed = [x for x in free if x.limit(L["sday"][idx], dd) >= L["risk"][idx]]
+            if not allowed:
+                min(free, key=lambda x: (-x.headroom(dd), x.assigned, x.sid)).refused.append(t)
+                missed += 1
+                continue
+            free = allowed
         s = min(free, key=lambda x: (-x.headroom(dd), x.assigned, x.sid))
         if ratio is not None:
             need = ratio * L["risk"][idx]
@@ -283,7 +354,8 @@ def summary(label, accounts, missed, offered):
                 trades=sum(a.trades for a in accounts), offered=offered, missed=missed,
                 payouts=paid, fees=fees, cash=paid - fees, equity_live=equity_live,
                 cash_plus_equity=paid - fees + equity_live, trading_result=paid + equity_live + lost,
-                max_contracts_one_account=max(a.max_open for a in accounts))
+                max_contracts_one_account=max(a.max_open for a in accounts),
+                mae_skipped=sum(len(a.refused) for a in accounts))
 
 
 def approaches(legs, start, dd, payouts, budget, ks=((3, 3), (5, 8))):
@@ -315,7 +387,11 @@ def main():
     ap.add_argument("--begin", default="2020-01-01")
     ap.add_argument("--end", default="2026-10-01")
     ap.add_argument("--months", type=int, default=12, help="length of each rolling window")
+    ap.add_argument("--no-mae-limit", action="store_true",
+                    help="ignore PropFirm's 30%% negative P&L limit (the model before 2026-12-02)")
     args = ap.parse_args()
+    global MAE_LIMIT
+    MAE_LIMIT = not args.no_mae_limit
     t, QUOTES, TMIN, DATES = load()
     OUT.mkdir(parents=True, exist_ok=True)
     pd.set_option("display.width", 250)

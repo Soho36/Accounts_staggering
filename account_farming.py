@@ -39,6 +39,13 @@ floor there by itself. "Frozen" is a label for that crossing, not a separate
 rule. Reaching it is the whole game — after it the account can absorb a full
 trailing drawdown and never dies from trailing again.
 
+30% NEGATIVE P&L RULE (PropFirm legacy MAE rule; the live router enforces it from 2026-12-02):
+    open loss <= 30% of start-of-day profit, or 30% of dd while that profit is below the
+    Safety Net
+`mae_limit` gives the limit and `sod_profit` the start-of-day profit. The live router
+refuses an order whose stop risk exceeds it, and the routing studies do the same unless
+asked not to.
+
 Intraday matters, because the rule says *unrealized*: a trade that runs to +MFE
 raises the floor even if it closes lower, and one that dips to -MAE can hit the
 floor without ever closing there. Closed-trade P&L understates both. The sweep
@@ -449,7 +456,42 @@ def new_account(i0, rule: Rule):
             # Closed trading P&L before payouts.  Start-policy drawdown must use
             # this path; otherwise taking a payout looks exactly like a loss and
             # can spuriously launch another account.
-            "trade_eq": 0.0, "trade_peak": 0.0}
+            "trade_eq": 0.0, "trade_peak": 0.0,
+            # Start-of-day profit and its trading day, for the 30% rule (sod_profit).
+            "sod": 0.0, "sod_day": None}
+
+
+# PropFirm legacy 30% negative P&L (MAE) rule: open loss may not exceed 30% of the account's
+# profit at the start of the trading day, or 30% of the trailing drawdown while that profit
+# is below the Safety Net (25K: $450, 50K: $750). The live router (nt8/PropRouter.cs,
+# MaeLimit) refuses an order whose stop risk is above it.
+MAE_SHARE = 0.30
+DAY_NS = 86_400 * 10**9
+
+
+def mae_limit(rule: Rule, sod_profit: float) -> float:
+    """Largest open loss PropFirm allows today, in dollars, for a given start-of-day profit."""
+    return MAE_SHARE * (sod_profit if sod_profit >= rule.safety_net else rule.dd)
+
+
+def trading_day(t: pd.Timestamp) -> int:
+    """Trading day of a research-clock time (Chicago + 8 h), as days since 1970-01-01.
+
+    Midnight on that clock is 16:00 Chicago, inside the CME maintenance break, so the
+    calendar date is the trading day: a session opens at 01:00 (17:00 Chicago).
+    """
+    return t.value // DAY_NS
+
+
+def sod_profit(a, day) -> float:
+    """Profit at the start of trading `day`.
+
+    The first call on a new day records the balance, so call it before anything changes the
+    balance that day: before settling a trade that closes on it, and when checking a signal.
+    """
+    if a["sod_day"] != day:
+        a["sod_day"], a["sod"] = day, a["eq"]
+    return a["sod"]
 
 
 def _lift(a, mf, rule: Rule):

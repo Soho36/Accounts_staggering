@@ -89,6 +89,10 @@ class RouteCfg:
     split: float = 0.90
     dollars_per_point: float = 2.0
     max_replacements_per_exit: int = 1
+    # PropFirm's 30% negative P&L limit (account_farming.mae_limit), as the live router applies
+    # it: a seat is offered a signal only if the signal's stop risk is within the seat's
+    # limit. False reproduces results from before 2026-12-02.
+    mae_limit: bool = True
 
 
 @dataclass(frozen=True)
@@ -301,6 +305,7 @@ def _new_seat(seat_id: int, rule: af.Rule, available_after: pd.Timestamp,
         "completed": 0,
         "available_after": available_after,
         "initial": initial,
+        "limit": math.inf,          # 30% negative P&L limit, set whenever the seat is free at an entry
     })
     return seat
 
@@ -393,6 +398,7 @@ def simulate_route(offers: pd.DataFrame, period: Period, cfg: RouteCfg,
     worst_cluster = cluster_events = 0
     worst_cluster_fraction = 0.0
     requested = filled = covered = full = completed_fills = 0
+    mae_refused = mae_breaches = 0
     filled_hours = filled_risk = delivered_raw_net = 0.0
     gross_payouts = net_payouts = 0.0
     first_payout: pd.Timestamp | None = None
@@ -418,10 +424,11 @@ def simulate_route(offers: pd.DataFrame, period: Period, cfg: RouteCfg,
         nonlocal cash, deaths, zero_seat_events, worst_cluster
         nonlocal worst_cluster_fraction, cluster_events, gross_payouts
         nonlocal net_payouts, first_payout, completed_fills, delivered_raw_net
-        nonlocal min_live, ruined
+        nonlocal min_live, ruined, mae_breaches
         if not groups:
             return
         event_time = tape[groups[0][0][4]].exit
+        event_day = af.trading_day(event_time)
         n_before = len(seats)
         dead_ids: list[int] = []
         got = 0.0
@@ -434,6 +441,8 @@ def simulate_route(offers: pd.DataFrame, period: Period, cfg: RouteCfg,
                 if seat is None:
                     raise RuntimeError("A routed position outlived its account.")
                 seat["busy"] = False
+                af.sod_profit(seat, event_day)     # start-of-day profit before this close
+                mae_breaches += -min(row.mae, 0.0) > seat["limit"]
                 got += af.step(
                     seat, row.net, row.mae, row.mfe, harvest, rule,
                 )
@@ -491,9 +500,15 @@ def simulate_route(offers: pd.DataFrame, period: Period, cfg: RouteCfg,
         requested += cfg.copies
         free = [seat for seat in seats.values()
                 if not seat["busy"] and seat["available_after"] < entry]
+        day = af.trading_day(entry)
+        for seat in free:
+            seat["limit"] = af.mae_limit(rule, af.sod_profit(seat, day))
+        allowed = ([seat for seat in free if row.stop_risk <= seat["limit"]]
+                   if cfg.mae_limit else free)
         chosen, rr_cursor = choose_seats(
-            free, cfg.copies, cfg.policy, row.offer_id, rr_cursor, row.stop_risk,
+            allowed, cfg.copies, cfg.policy, row.offer_id, rr_cursor, row.stop_risk,
         )
+        mae_refused += min(cfg.copies, len(free)) - len(chosen)
         n = len(chosen)
         filled += n
         covered += n > 0
@@ -548,6 +563,11 @@ def simulate_route(offers: pd.DataFrame, period: Period, cfg: RouteCfg,
         "requested_copies": requested,
         "filled_copies": filled,
         "completed_fills": completed_fills,
+        "mae_limit": cfg.mae_limit,
+        # Copies a free seat could have taken but the 30% limit refused, and completed
+        # trades whose open loss went past the seat's limit at entry.
+        "mae_refused_copies": mae_refused,
+        "mae_breaches": mae_breaches,
         "fill_rate": filled / requested if requested else math.nan,
         "offer_coverage": covered / offers_n if offers_n else math.nan,
         "full_copy_coverage": full / offers_n if offers_n else math.nan,
@@ -749,7 +769,11 @@ def markdown_report(offers: pd.DataFrame, capacity: pd.DataFrame,
         f"{cfg_template.split:.0%}, and ${cfg_template.replacement_reserve:,.0f} replacement "
         "reserve in addition to K initial seat fees. Initial capital is therefore "
         "`reserve + K x seat cost`; all initial and replacement seat costs are charged. "
-        "At most one replacement is bought per recorded exit-timestamp event.",
+        "At most one replacement is bought per recorded exit-timestamp event. "
+        + ("PropFirm's 30% negative P&L limit applies: a seat takes an offer only if its stop "
+           "risk is within 30% of the seat's start-of-day profit (of the drawdown below the "
+           "Safety Net)." if cfg_template.mae_limit else
+           "PropFirm's 30% negative P&L limit is not applied (--no-mae-limit)."),
         "",
         f"The selection distribution uses {episode_count} quarterly-started, overlapping "
         "two-year episodes ending by 2023-01-01; `Test cashout` is then evaluated once "
@@ -852,7 +876,8 @@ def markdown_report(offers: pd.DataFrame, capacity: pd.DataFrame,
 
 def run(sweep_root: Path, stats_root: Path, output_dir: Path,
         split: float = 0.90, replacement_reserve: float = 1_000.0,
-        horizon_years: float = 2.0) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+        horizon_years: float = 2.0,
+        mae_limit: bool = True) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     offers = load_offers(sweep_root, stats_root)
     headline, episodes = periods_for_sample(offers, horizon_years)
     selection_episodes = [period for period in episodes if period.end <= TEST_START]
@@ -884,6 +909,7 @@ def run(sweep_root: Path, stats_root: Path, output_dir: Path,
                     cfg = RouteCfg(
                         k=k, copies=copies, policy=policy,
                         replacement_reserve=replacement_reserve, split=split,
+                        mae_limit=mae_limit,
                     )
                     economics_rows.append(
                         simulate_route(
@@ -903,7 +929,7 @@ def run(sweep_root: Path, stats_root: Path, output_dir: Path,
     capacity.to_csv(capacity_path, index=False, float_format="%.8f")
     economics.to_csv(economics_path, index=False, float_format="%.8f")
     summary.to_csv(summary_path, index=False, float_format="%.8f")
-    template = RouteCfg(1, 1, POLICIES[0], replacement_reserve, split)
+    template = RouteCfg(1, 1, POLICIES[0], replacement_reserve, split, mae_limit=mae_limit)
     markdown_path.write_text(
         markdown_report(
             offers, capacity, economics, summary, template,
@@ -928,11 +954,13 @@ def main() -> None:
     parser.add_argument("--split", type=float, default=0.90)
     parser.add_argument("--replacement-reserve", type=float, default=1_000.0)
     parser.add_argument("--horizon-years", type=float, default=2.0)
+    parser.add_argument("--no-mae-limit", action="store_true",
+                        help="ignore PropFirm's 30%% negative P&L limit (the model before 2026-12-02)")
     args = parser.parse_args()
     run(
         args.sweep_root, args.stats_root, args.output_dir,
         split=args.split, replacement_reserve=args.replacement_reserve,
-        horizon_years=args.horizon_years,
+        horizon_years=args.horizon_years, mae_limit=not args.no_mae_limit,
     )
 
 

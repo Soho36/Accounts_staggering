@@ -36,8 +36,14 @@ still at least T x its stop risk, else to the most headroom). Output and finding
   start + $1,100 in $500 blocks, checked when flat).
 - **Routing** assigns a signal when its buy stop is submitted, to a free seat (no order, no
   position). One order per book at a time, as with the live router. No free seat = missed.
-- **Single account** never misses a signal. At a liquidation its open contracts are lost and
-  the next fills go to a replacement account.
+- **Single account** never misses a signal the 30% limit allows. At a liquidation its open
+  contracts are lost and the next fills go to a replacement account.
+- **PropFirm's 30% negative P&L limit (from 2026-12-02).** An account takes a contract only if
+  its stop risk, plus that of the account's contracts still working or open, is at most 30%
+  of its start-of-day profit, or $450 while that profit is below the Safety Net. That
+  rarely refuses a routed seat (one contract), but it caps how many contracts the single
+  account can hold at once. `--no-mae-limit` reproduces earlier results. With and without:
+  [`results/mae_limit/RESULTS.md`](../../results/mae_limit/RESULTS.md).
 
 ## What it leaves out
 

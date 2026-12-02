@@ -9,7 +9,8 @@ Ratio routing T   each signal goes to the free seat with the LEAST headroom that
                   contracts; only the account that carries each one differs.
 
 Account model and simplified payouts are compare.py's: $1,500 trailing drawdown on the
-unrealised peak, floor frozen at start + $100, $200 an account, MAE first.
+unrealised peak, floor frozen at start + $100, $200 an account, MAE first, PropFirm's 30%
+negative P&L limit (--no-mae-limit reproduces the 2026-12-01 results, which ignored it).
 
 Parts
   1. 2026, simulated tapes: compare.py's three starts and three books, replaced at once or
@@ -214,7 +215,10 @@ def main():
     ap.add_argument("--ratios", type=float, nargs="+", default=[5, 10, 20, 40])
     ap.add_argument("--skip-rolling", action="store_true")
     ap.add_argument("--charts-only", action="store_true")
+    ap.add_argument("--no-mae-limit", action="store_true",
+                    help="ignore PropFirm's 30%% negative P&L limit (the model before 2026-12-02)")
     args = ap.parse_args()
+    c.MAE_LIMIT = not args.no_mae_limit
     OUT.mkdir(parents=True, exist_ok=True)
     pd.set_option("display.width", 250)
     pd.set_option("display.max_columns", 40)

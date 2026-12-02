@@ -163,7 +163,10 @@ def main():
     ap.add_argument("--ratios", type=float, nargs="+", default=[5, 10, 20, 40])
     ap.add_argument("--full-only", action="store_true", help="whole period only, no rolling windows")
     ap.add_argument("--blowouts", action="store_true", help="only the anatomy of every blown account")
+    ap.add_argument("--no-mae-limit", action="store_true",
+                    help="ignore PropFirm's 30%% negative P&L limit (the model before 2026-12-02)")
     args = ap.parse_args()
+    sv.MAE_LIMIT = not args.no_mae_limit
     t, sv.QUOTES, sv.TMIN, sv.DATES = sv.load()
     OUT.mkdir(parents=True, exist_ok=True)
     pd.set_option("display.width", 250)

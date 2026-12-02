@@ -169,7 +169,8 @@ and the router passes the signal to the next eligible seat by headroom. The limi
 does not shrink with headroom: only **Require headroom covers stop** keeps a
 nearly exhausted seat from taking a trade its drawdown cannot absorb. PropFirm's 50%
 tier is not applied, and static plans are not supported. Background: DECISIONS
-2026-12-02 in `project_memory`.
+2026-12-02 in `project_memory`. The routing studies apply the same limit; its
+effect on their results is in `results/mae_limit/RESULTS.md`.
 
 ### Book manifest, decision key and leases
 

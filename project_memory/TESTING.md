@@ -13,7 +13,15 @@ Run after changes to the study, peak helper or their tests:
 & .\venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Current expected result: `Ran 43 tests` and `OK` (2026-10-15).
+Current expected result: `Ran 61 tests` and `OK` (2026-12-02). The two every-candle
+cases in `tests/test_mae_limit.py` skip when `I:\PycharmProjects\MT5_Redgreen_tester`
+is absent.
+
+After changing a study engine, confirm that `--no-mae-limit` still reproduces the
+previous output exactly. Done 2026-12-02: `compare.py` printed output identical to
+the committed version's; the "without" rows of `results/mae_limit/` match the
+committed `signal_router_r1.csv`, `ratio_routing/rolling_12m.csv` (staggering) and
+`single_vs_staggering/{full_period,rolling_12m}.csv` value for value.
 
 Use the project venv (see `I:\PycharmProjects\AGENTS.md`); system Python lacks
 NumPy/Pandas. The workspace is `I:\PycharmProjects\Accounts_staggering\`; the

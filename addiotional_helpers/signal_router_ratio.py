@@ -9,9 +9,13 @@ max_headroom live rests on these rows.
 Periods: train 2020-2022 and the 2023+ holdout, plus the five overlapping two-year
 selection episodes that end by 2023. Both RTL (RR) and GG exports.
 
+PropFirm's 30% negative P&L limit applies (RouteCfg.mae_limit); --no-mae-limit reproduces the
+2026-12-01 results.
+
 Writes results/ratio_routing/signal_router_r1.csv. Usage (Accounts_staggering venv):
     python signal_router_ratio.py
 """
+import argparse
 import sys
 from pathlib import Path
 
@@ -30,6 +34,10 @@ POLICIES = ("max_headroom", "round_robin", "ratio_5", "ratio_10", "ratio_20", "r
 
 
 def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--no-mae-limit", action="store_true",
+                    help="ignore PropFirm's 30%% negative P&L limit (the model before 2026-12-02)")
+    gate = not ap.parse_args().no_mae_limit
     rows = []
     rule = af.Rule()
     harvest = af.Harvest("ratchet", chunk=200.0, step=400.0)
@@ -40,7 +48,7 @@ def main():
             prepared = sr.prepare_route_tape(offers, period)
             for k in KS:
                 for policy in POLICIES:
-                    cfg = sr.RouteCfg(k=k, copies=1, policy=policy)
+                    cfg = sr.RouteCfg(k=k, copies=1, policy=policy, mae_limit=gate)
                     rows.append(dict(stream=stream, **sr.simulate_route(offers, period, cfg, harvest, rule,
                                                                          prepared=prepared)))
             print(f"{stream} {period.label} done", flush=True)

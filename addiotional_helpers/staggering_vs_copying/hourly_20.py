@@ -101,21 +101,26 @@ def study(tape, strategy, period, start, end, totals, detail, cohorts):
                 if variant == "dedicated":
                     accounts = [a for h in kept for a in chains[h, replace]]
                     end_by_hour = {h: chains[h, False][0]["end"] for h in kept}
+                    # Trades the accounts lived through, less those the 30% limit made them skip.
+                    skipped = sum(a["skipped"] for a in accounts)
                     fills = sum(len(g) if replace or end_by_hour[h] is None
-                                else int((g.Exit_time <= end_by_hour[h]).sum()) for h, g in stream.groupby("hour"))
+                                else int((g.Exit_time <= end_by_hour[h]).sum())
+                                for h, g in stream.groupby("hour")) - skipped
                     row["activity_pass_first_30d"] = sum(hours[h]["passing_first_30d"] for h in kept)
                     row["activity_pass_whole_period"] = sum(not hours[h]["first_activity_failure"] for h in kept)
                 else:
+                    refused = []
                     accounts, miss, offered = compare.routed(stream, strategy, slots, start, end,
-                                                               replace, True)
+                                                               replace, True, refused=refused)
                     assert offered == len(stream)
-                    fills = offered - miss
+                    fills, skipped = offered - miss, len(refused)
                 row.update(account_result(accounts))
                 row["originals_surviving"] = sum(a["born"] == start and a["alive"] for a in accounts)
                 row["fills"] = fills
+                row["mae_skipped"] = skipped
                 assert row["end_live"] <= slots and row["bought"] - row["blown"] == row["end_live"]
                 if replace and variant == "dedicated":
-                    assert fills == len(stream)
+                    assert fills + skipped == len(stream)
                 totals.append(row)
 
 
