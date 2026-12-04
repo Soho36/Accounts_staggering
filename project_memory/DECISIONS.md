@@ -217,7 +217,7 @@ exported data where every trade's stop belongs to its own entry candle.
 quantity) exceeds the seat's 30% limit, before re-pricing or routing; the router
 never selects a seat whose limit is below the planned loss. Limit formula:
 `PropRouter.MaeLimit`, explained in `nt8/README.md`.
-**Reason:** An PropFirm legacy-account rule (Account model, 2026-12-02); repeated
+**Reason:** A PropFirm legacy-account rule (Account model, 2026-12-02); repeated
 breaches bring warnings and restrictions. With one contract per seat, skipping is
 the only compliant choice short of changing the stop.
 **This is a deliberate exception to the fidelity constraint.** Do not remove it

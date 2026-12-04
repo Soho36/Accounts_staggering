@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""Build peaks_<BOOK>.csv for PropRouter from an PropFirm broker statement.
+"""Build peaks_<BOOK>.csv for PropRouter from a PropFirm broker statement.
 
 The router reconstructs each seat's liquidation floor from the seeded high-water
 mark:

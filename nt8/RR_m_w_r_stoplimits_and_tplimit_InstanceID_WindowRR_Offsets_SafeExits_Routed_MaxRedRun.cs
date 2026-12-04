@@ -1776,7 +1776,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private const int AccountClosedConfirmSeconds = 3;
         private DateTime accountClosedSeenAt = Core.Globals.MinDate;
 
-        // NinjaTrader never credits a broker-side close (an PropFirm liquidation, a flatten
+        // NinjaTrader never credits a broker-side close (a PropFirm liquidation, a flatten
         // from another platform) to the strategy, so the strategy can still read Long
         // after the account is flat. Any sell sent then would OPEN a short position.
         //
